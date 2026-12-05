@@ -1,6 +1,6 @@
-# Quantulate-X QSim
+# Quosep QSim
 
-CPU quantum simulation backends for Quantulate-X.
+CPU quantum simulation backends for Quosep.
 
 ## Reference execution
 
@@ -121,7 +121,7 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-targets
 ```
 
-QSim consumes the versioned circuit model from [QCI](https://github.com/quantulate-x/qci).
+QSim consumes the versioned circuit model from [QCI](https://github.com/quosep/qci).
 
 ## Multi-shot execution
 
