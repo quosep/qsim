@@ -1,4 +1,4 @@
-use quantulate_x_qci::{Circuit, Gate, GateOperation, Operation, ValidationError};
+use quosep_qci::{Circuit, Gate, GateOperation, Operation, ValidationError};
 
 mod reference;
 pub use reference::{run_statevector, run_trajectory, ExecutionError, TrajectoryResult};
@@ -1339,7 +1339,7 @@ impl BackendRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use quantulate_x_qci::Control;
+    use quosep_qci::Control;
 
     fn circuit(num_qubits: u32) -> Circuit {
         Circuit::new(num_qubits)
