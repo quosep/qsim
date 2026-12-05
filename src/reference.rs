@@ -1,6 +1,6 @@
 use crate::MeasurementResult;
 use num_complex::Complex64;
-use quantulate_x_qci::{Circuit, Control, Gate, GateOperation, Operation, ValidationError};
+use quosep_qci::{Circuit, Control, Gate, GateOperation, Operation, ValidationError};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -274,7 +274,7 @@ fn matrix(g: Gate, theta: f64) -> [[Complex64; 2]; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use quantulate_x_qci::{Parameter, ValidationError};
+    use quosep_qci::{Parameter, ValidationError};
 
     fn close(left: Complex64, right: Complex64) {
         assert!((left - right).norm() < 1.0e-12, "{left:?} != {right:?}");
