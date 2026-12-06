@@ -22,8 +22,8 @@ borrows their gate and feature lists without allocating or cloning them. The two
 `StateVectorBackend`:
 
 ```rust
-use quantulate_x_qci::Circuit;
-use quantulate_x_qsim::{
+use quosep_qci::Circuit;
+use quosep_qsim::{
     ExecutionBackend, ExecutionMode, ExecutionRequest, ShotOutput, StabilizerBackend,
     StateVectorBackend,
 };
