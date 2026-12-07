@@ -421,9 +421,11 @@ mod tests {
     fn statevector_executes_canonical_numeric_parameters() {
         let mut circuit = Circuit::new(1);
         let mut rotation = GateOperation::new(Gate::Rx, vec![0]);
-        rotation.parameter_values.push(ParameterValue::Numeric(
-            Parameter::angle_radians(std::f64::consts::PI),
-        ));
+        rotation
+            .parameter_values
+            .push(ParameterValue::Numeric(Parameter::angle_radians(
+                std::f64::consts::PI,
+            )));
         circuit.operations.push(Operation::Gate(rotation));
         let state = run_statevector(&circuit).unwrap();
         assert!(state[1].norm_sqr() > 1.0 - 1.0e-12);
