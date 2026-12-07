@@ -1,6 +1,8 @@
 use crate::MeasurementResult;
 use num_complex::Complex64;
-use quosep_qci::{Circuit, Control, Gate, GateOperation, Operation, ParameterValue, ValidationError};
+use quosep_qci::{
+    Circuit, Control, Gate, GateOperation, Operation, ParameterValue, ValidationError,
+};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -211,11 +213,16 @@ fn apply_gate(state: &mut [Complex64], op: &GateOperation) -> Result<(), Executi
         }
         gate => {
             let theta = if op.parameter_values.is_empty() {
-                op.params.first().map(|parameter| parameter.value).unwrap_or(0.0)
+                op.params
+                    .first()
+                    .map(|parameter| parameter.value)
+                    .unwrap_or(0.0)
             } else {
                 match op.parameter_values.first() {
                     Some(ParameterValue::Numeric(parameter)) => parameter.value,
-                    Some(ParameterValue::Expression(_)) => return Err(ExecutionError::UnresolvedSymbolicParameter),
+                    Some(ParameterValue::Expression(_)) => {
+                        return Err(ExecutionError::UnresolvedSymbolicParameter)
+                    }
                     None => 0.0,
                 }
             };
@@ -393,9 +400,12 @@ mod tests {
         let mut circuit = Circuit::new(1);
         circuit.required_features.push("parameters.symbolic".into());
         let mut rotation = GateOperation::new(Gate::Rz, vec![0]);
-        rotation.parameter_values.push(ParameterValue::Expression(
-            ParameterExpression::variable("theta", ExpressionType::AngleF64Rad),
-        ));
+        rotation
+            .parameter_values
+            .push(ParameterValue::Expression(ParameterExpression::variable(
+                "theta",
+                ExpressionType::AngleF64Rad,
+            )));
         circuit.operations.push(Operation::Gate(rotation));
         assert!(matches!(
             run_statevector(&circuit),
