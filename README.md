@@ -155,4 +155,4 @@ bit string. Unlike `run_shots`, this API does not retain one full
 
 QSim consumes QCI's typed Rust IR directly. Circuit validation and simulation do not serialize circuits. State-vector reference execution and seeded trajectory execution are implemented in QSim, alongside the stabilizer backend.
 
-QSim accepts legacy and canonical numeric gate parameters. Circuits declaring `parameters.symbolic` are rejected during required-feature preflight; callers must bind expressions and materialize numeric parameters before execution.
+QSim accepts legacy and canonical numeric gate parameters. Circuits declaring `parameters.symbolic` are rejected during required-feature preflight; callers can use QCI's Circuit::bind_parameters to materialize a numeric-only circuit before execution.
