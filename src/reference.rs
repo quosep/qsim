@@ -1,6 +1,6 @@
 use crate::MeasurementResult;
 use num_complex::Complex64;
-use quosep_qci::{Circuit, Control, Gate, GateOperation, Operation, ValidationError};
+use quosep_qci::{Circuit, Control, Gate, GateOperation, Operation, ParameterValue, ValidationError};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -15,6 +15,8 @@ pub enum ExecutionError {
     UnsupportedOperation(usize),
     #[error("unsupported required QCI feature: {0}")]
     UnsupportedRequiredFeature(String),
+    #[error("symbolic gate parameter reached execution without binding")]
+    UnresolvedSymbolicParameter,
     #[error("invalid quantum state encountered during trajectory execution")]
     InvalidState,
 }
@@ -83,7 +85,7 @@ pub fn run_trajectory(circuit: &Circuit, seed: u64) -> Result<TrajectoryResult, 
     let mut measurements = Vec::new();
     for (operation_index, operation) in circuit.operations.iter().enumerate() {
         match operation {
-            Operation::Gate(gate) => apply_gate(&mut state, gate),
+            Operation::Gate(gate) => apply_gate(&mut state, gate)?,
             Operation::Barrier { .. } => {}
             Operation::Measure { qubit, target, .. } => {
                 let value = sample_and_collapse(&mut state, *qubit, &mut rng)?;
@@ -97,7 +99,7 @@ pub fn run_trajectory(circuit: &Circuit, seed: u64) -> Result<TrajectoryResult, 
             }
             Operation::Reset { qubit, .. } => {
                 if sample_and_collapse(&mut state, *qubit, &mut rng)? {
-                    apply_gate(&mut state, &GateOperation::new(Gate::X, vec![*qubit]));
+                    apply_gate(&mut state, &GateOperation::new(Gate::X, vec![*qubit]))?;
                 }
             }
         }
@@ -172,7 +174,7 @@ pub fn run_statevector(circuit: &Circuit) -> Result<Vec<Complex64>, ExecutionErr
     state[0] = Complex64::new(1.0, 0.0);
     for (index, op) in circuit.operations.iter().enumerate() {
         match op {
-            Operation::Gate(g) => apply_gate(&mut state, g),
+            Operation::Gate(g) => apply_gate(&mut state, g)?,
             Operation::Barrier { .. } => {}
             Operation::Measure { .. } | Operation::Reset { .. } => {
                 return Err(ExecutionError::UnsupportedOperation(index))
@@ -188,7 +190,7 @@ fn controls_match(index: usize, controls: &[Control]) -> bool {
         .all(|c| (((index >> c.qubit) & 1) != 0) == c.value)
 }
 
-fn apply_gate(state: &mut [Complex64], op: &GateOperation) {
+fn apply_gate(state: &mut [Complex64], op: &GateOperation) -> Result<(), ExecutionError> {
     let a = op.targets[0] as usize;
     match op.gate {
         Gate::Cz => {
@@ -208,7 +210,16 @@ fn apply_gate(state: &mut [Complex64], op: &GateOperation) {
             }
         }
         gate => {
-            let m = matrix(gate, op.params.first().map(|p| p.value).unwrap_or(0.0));
+            let theta = if op.parameter_values.is_empty() {
+                op.params.first().map(|parameter| parameter.value).unwrap_or(0.0)
+            } else {
+                match op.parameter_values.first() {
+                    Some(ParameterValue::Numeric(parameter)) => parameter.value,
+                    Some(ParameterValue::Expression(_)) => return Err(ExecutionError::UnresolvedSymbolicParameter),
+                    None => 0.0,
+                }
+            };
+            let m = matrix(gate, theta);
             let mask = 1usize << a;
             for base in 0..state.len() {
                 if base & mask == 0 && controls_match(base, &op.controls) {
@@ -222,6 +233,7 @@ fn apply_gate(state: &mut [Complex64], op: &GateOperation) {
             }
         }
     }
+    Ok(())
 }
 
 fn matrix(g: Gate, theta: f64) -> [[Complex64; 2]; 2] {
@@ -274,7 +286,7 @@ fn matrix(g: Gate, theta: f64) -> [[Complex64; 2]; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use quosep_qci::{Parameter, ValidationError};
+    use quosep_qci::{ExpressionType, Parameter, ParameterExpression, ValidationError};
 
     fn close(left: Complex64, right: Complex64) {
         assert!((left - right).norm() < 1.0e-12, "{left:?} != {right:?}");
@@ -342,6 +354,7 @@ mod tests {
                 gate,
                 targets: vec![0],
                 params,
+                parameter_values: vec![],
                 controls: vec![],
                 op_id: None,
             }));
@@ -373,6 +386,25 @@ mod tests {
         swap.operations
             .push(Operation::Gate(GateOperation::new(Gate::Swap, vec![0, 1])));
         close(run_statevector(&swap).unwrap()[2], Complex64::new(1.0, 0.0));
+    }
+
+    #[test]
+    fn symbolic_parameters_are_rejected_until_bound() {
+        let mut circuit = Circuit::new(1);
+        circuit.required_features.push("parameters.symbolic".into());
+        let mut rotation = GateOperation::new(Gate::Rz, vec![0]);
+        rotation.parameter_values.push(ParameterValue::Expression(
+            ParameterExpression::variable("theta", ExpressionType::AngleF64Rad),
+        ));
+        circuit.operations.push(Operation::Gate(rotation));
+        assert!(matches!(
+            run_statevector(&circuit),
+            Err(ExecutionError::UnsupportedRequiredFeature(feature)) if feature == "parameters.symbolic"
+        ));
+        assert!(matches!(
+            run_trajectory(&circuit, 1),
+            Err(ExecutionError::UnsupportedRequiredFeature(feature)) if feature == "parameters.symbolic"
+        ));
     }
 
     #[test]
