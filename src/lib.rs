@@ -1,5 +1,8 @@
 use quosep_qci::{Circuit, Gate, GateOperation, Operation, ValidationError};
 
+/// QSim component SemVer.
+pub const QSIM_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 mod reference;
 pub use reference::{run_statevector, run_trajectory, ExecutionError, TrajectoryResult};
 use std::collections::BTreeMap;
