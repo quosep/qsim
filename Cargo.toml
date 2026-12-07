@@ -1,10 +1,10 @@
 [package]
 name = "quosep-qsim"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "CPU quantum simulation backends for Quosep"
 
 [dependencies]
-quosep-qci = { git = "https://github.com/quosep/qci", rev = "58230c4e90c189a62f125ded9116c4f4eea54140", default-features = false }
+quosep-qci = { git = "https://github.com/quosep/qci", rev = "9584fca83f027bb8b90e3d2b567c3554bee8f6b4", default-features = false }
 num-complex = "0.4"
 thiserror = "2"
