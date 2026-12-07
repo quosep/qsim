@@ -121,7 +121,7 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-targets
 ```
 
-QSim consumes the versioned circuit model from [QCI](https://github.com/quosep/qci).
+QSim consumes the QCI-SemVer-identified circuit model from [QCI](https://github.com/quosep/qci).
 
 ## Multi-shot execution
 
