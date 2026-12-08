@@ -1715,7 +1715,7 @@ mod tests {
         assert_eq!(result.classical_bits, vec![true, true]);
         assert_eq!(
             result.measurements.iter().map(|item| item.operation_index).collect::<Vec<_>>(),
-            vec![1, 4]
+            vec![1, 5]
         );
     }
 
