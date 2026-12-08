@@ -1754,6 +1754,56 @@ mod tests {
     }
 
     #[test]
+    fn stabilizer_executes_nested_classical_blocks() {
+        use quosep_qci::ClassicalExpression;
+
+        let mut input = circuit(3);
+        input.num_clbits = 3;
+        input
+            .required_features
+            .extend(["dynamic.measurement".into(), "dynamic.classical_if".into()]);
+        push_gate(&mut input, Gate::X, vec![0]);
+        push_gate(&mut input, Gate::X, vec![1]);
+        input.operations.push(Operation::Measure {
+            qubit: 0,
+            target: 0,
+            op_id: None,
+        });
+        input.operations.push(Operation::Measure {
+            qubit: 1,
+            target: 1,
+            op_id: None,
+        });
+        let inner_then = input.add_block(vec![
+            Operation::Gate(GateOperation::new(Gate::X, vec![2])),
+        ]);
+        let outer_then = input.add_block(vec![Operation::IfElse {
+            condition: ClassicalExpression::bit(1),
+            then_block: inner_then,
+            else_block: None,
+            op_id: None,
+        }]);
+        input.operations.push(Operation::IfElse {
+            condition: ClassicalExpression::bit(0),
+            then_block: outer_then,
+            else_block: None,
+            op_id: None,
+        });
+        input.operations.push(Operation::Measure {
+            qubit: 2,
+            target: 2,
+            op_id: None,
+        });
+
+        let result = StabilizerSimulator::run(&input, 17).unwrap();
+        assert_eq!(result.classical_bits, vec![true, true, true]);
+        assert_eq!(
+            result.measurements.iter().map(|item| item.operation_index).collect::<Vec<_>>(),
+            vec![2, 3, 7]
+        );
+    }
+
+    #[test]
     fn stabilizer_else_branch_and_shot_counts_use_current_classical_bits() {
         use quosep_qci::ClassicalExpression;
 
