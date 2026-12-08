@@ -663,6 +663,56 @@ mod tests {
     }
 
     #[test]
+    fn trajectory_executes_nested_classical_blocks() {
+        use quosep_qci::ClassicalExpression;
+
+        let mut circuit = Circuit::new(3);
+        circuit.num_clbits = 3;
+        circuit
+            .required_features
+            .extend(["dynamic.measurement".into(), "dynamic.classical_if".into()]);
+        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![1])));
+        circuit.operations.push(Operation::Measure {
+            qubit: 0,
+            target: 0,
+            op_id: None,
+        });
+        circuit.operations.push(Operation::Measure {
+            qubit: 1,
+            target: 1,
+            op_id: None,
+        });
+        let inner_then = circuit.add_block(vec![
+            Operation::Gate(GateOperation::new(Gate::X, vec![2])),
+        ]);
+        let outer_then = circuit.add_block(vec![Operation::IfElse {
+            condition: ClassicalExpression::bit(1),
+            then_block: inner_then,
+            else_block: None,
+            op_id: None,
+        }]);
+        circuit.operations.push(Operation::IfElse {
+            condition: ClassicalExpression::bit(0),
+            then_block: outer_then,
+            else_block: None,
+            op_id: None,
+        });
+        circuit.operations.push(Operation::Measure {
+            qubit: 2,
+            target: 2,
+            op_id: None,
+        });
+
+        let result = run_trajectory(&circuit, 17).unwrap();
+        assert_eq!(result.classical_bits, vec![true, true, true]);
+        assert_eq!(
+            result.measurements.iter().map(|item| item.operation_index).collect::<Vec<_>>(),
+            vec![2, 3, 7]
+        );
+    }
+
+    #[test]
     fn trajectory_hadamard_measurement_is_balanced() {
         let mut ones = 0usize;
         const SHOTS: usize = 4096;
