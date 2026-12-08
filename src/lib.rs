@@ -1774,9 +1774,8 @@ mod tests {
             target: 1,
             op_id: None,
         });
-        let inner_then = input.add_block(vec![
-            Operation::Gate(GateOperation::new(Gate::X, vec![2])),
-        ]);
+        let inner_then =
+            input.add_block(vec![Operation::Gate(GateOperation::new(Gate::X, vec![2]))]);
         let outer_then = input.add_block(vec![Operation::IfElse {
             condition: ClassicalExpression::bit(1),
             then_block: inner_then,
@@ -1798,7 +1797,11 @@ mod tests {
         let result = StabilizerSimulator::run(&input, 17).unwrap();
         assert_eq!(result.classical_bits, vec![true, true, true]);
         assert_eq!(
-            result.measurements.iter().map(|item| item.operation_index).collect::<Vec<_>>(),
+            result
+                .measurements
+                .iter()
+                .map(|item| item.operation_index)
+                .collect::<Vec<_>>(),
             vec![2, 3, 7]
         );
     }
