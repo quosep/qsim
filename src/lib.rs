@@ -414,6 +414,20 @@ impl MeasurementWorkspace {
     }
 }
 
+fn operation_span(operations: &[Operation]) -> usize {
+    operations
+        .iter()
+        .map(|operation| match operation {
+            Operation::IfElse {
+                then_operations,
+                else_operations,
+                ..
+            } => 1 + operation_span(then_operations) + operation_span(else_operations),
+            _ => 1,
+        })
+        .sum()
+}
+
 static STABILIZER_CAPABILITIES: LazyLock<BackendCapabilities> =
     LazyLock::new(|| BackendCapabilities {
         supported_gates: vec![
@@ -639,17 +653,63 @@ impl StabilizerSimulator {
         classical_bits: &mut [bool],
     ) -> Result<(), SimulationError> {
         classical_bits.fill(false);
-        for (operation_index, operation) in circuit.operations.iter().enumerate() {
+        Self::run_classical_register_operations(
+            &circuit.operations,
+            0,
+            simulator,
+            classical_bits,
+        )
+    }
+
+    fn run_classical_register_operations(
+        operations: &[Operation],
+        base_index: usize,
+        simulator: &mut StabilizerSimulator,
+        classical_bits: &mut [bool],
+    ) -> Result<(), SimulationError> {
+        let mut operation_index = base_index;
+        for operation in operations {
             match operation {
-                Operation::Gate(gate) => simulator.apply_gate(gate, operation_index)?,
-                Operation::Barrier { .. } => {}
+                Operation::Gate(gate) => {
+                    simulator.apply_gate(gate, operation_index)?;
+                    operation_index += 1;
+                }
+                Operation::Barrier { .. } => operation_index += 1,
                 Operation::Measure { qubit, target, .. } => {
-                    classical_bits[*target as usize] = simulator.measure_z(*qubit as usize)?;
+                    classical_bits[*target as usize] =
+                        simulator.measure_z(*qubit as usize)?;
+                    operation_index += 1;
                 }
                 Operation::Reset { qubit, .. } => {
                     if simulator.measure_z(*qubit as usize)? {
                         simulator.apply_x(*qubit as usize);
                     }
+                    operation_index += 1;
+                }
+                Operation::IfElse {
+                    condition,
+                    then_operations,
+                    else_operations,
+                    ..
+                } => {
+                    let then_index = operation_index + 1;
+                    let else_index = then_index + operation_span(then_operations);
+                    if condition.evaluate(classical_bits)? {
+                        Self::run_classical_register_operations(
+                            then_operations,
+                            then_index,
+                            simulator,
+                            classical_bits,
+                        )?;
+                    } else {
+                        Self::run_classical_register_operations(
+                            else_operations,
+                            else_index,
+                            simulator,
+                            classical_bits,
+                        )?;
+                    }
+                    operation_index = else_index + operation_span(else_operations);
                 }
             }
         }
@@ -666,11 +726,21 @@ impl StabilizerSimulator {
     }
 
     fn measurement_count(circuit: &Circuit) -> usize {
-        circuit
-            .operations
-            .iter()
-            .filter(|operation| matches!(operation, Operation::Measure { .. }))
-            .count()
+        fn count(operations: &[Operation]) -> usize {
+            operations
+                .iter()
+                .map(|operation| match operation {
+                    Operation::Measure { .. } => 1,
+                    Operation::IfElse {
+                        then_operations,
+                        else_operations,
+                        ..
+                    } => count(then_operations) + count(else_operations),
+                    _ => 0,
+                })
+                .sum()
+        }
+        count(&circuit.operations)
     }
 
     fn run_validated_with_simulator(
@@ -688,10 +758,37 @@ impl StabilizerSimulator {
             .try_reserve_exact(measurement_count)
             .map_err(|_| SimulationError::AllocationFailed(measurement_count))?;
 
-        for (operation_index, operation) in circuit.operations.iter().enumerate() {
+        Self::run_stabilizer_operations(
+            &circuit.operations,
+            0,
+            simulator,
+            &mut classical_bits,
+            &mut measurements,
+        )?;
+
+
+        Ok(SimulationResult {
+            classical_bits,
+            measurements,
+            stabilizer_generators: simulator.generator_strings(),
+        })
+    }
+
+    fn run_stabilizer_operations(
+        operations: &[Operation],
+        base_index: usize,
+        simulator: &mut StabilizerSimulator,
+        classical_bits: &mut [bool],
+        measurements: &mut Vec<MeasurementResult>,
+    ) -> Result<(), SimulationError> {
+        let mut operation_index = base_index;
+        for operation in operations {
             match operation {
-                Operation::Gate(gate) => simulator.apply_gate(gate, operation_index)?,
-                Operation::Barrier { .. } => {}
+                Operation::Gate(gate) => {
+                    simulator.apply_gate(gate, operation_index)?;
+                    operation_index += 1;
+                }
+                Operation::Barrier { .. } => operation_index += 1,
                 Operation::Measure { qubit, target, .. } => {
                     let value = simulator.measure_z(*qubit as usize)?;
                     classical_bits[*target as usize] = value;
@@ -701,20 +798,44 @@ impl StabilizerSimulator {
                         target: *target,
                         value,
                     });
+                    operation_index += 1;
                 }
                 Operation::Reset { qubit, .. } => {
                     if simulator.measure_z(*qubit as usize)? {
                         simulator.apply_x(*qubit as usize);
                     }
+                    operation_index += 1;
+                }
+                Operation::IfElse {
+                    condition,
+                    then_operations,
+                    else_operations,
+                    ..
+                } => {
+                    let then_index = operation_index + 1;
+                    let else_index = then_index + operation_span(then_operations);
+                    if condition.evaluate(classical_bits)? {
+                        Self::run_stabilizer_operations(
+                            then_operations,
+                            then_index,
+                            simulator,
+                            classical_bits,
+                            measurements,
+                        )?;
+                    } else {
+                        Self::run_stabilizer_operations(
+                            else_operations,
+                            else_index,
+                            simulator,
+                            classical_bits,
+                            measurements,
+                        )?;
+                    }
+                    operation_index = else_index + operation_span(else_operations);
                 }
             }
         }
-
-        Ok(SimulationResult {
-            classical_bits,
-            measurements,
-            stabilizer_generators: simulator.generator_strings(),
-        })
+        Ok(())
     }
 
     fn apply_gate(
@@ -1560,6 +1681,72 @@ mod tests {
         let result = StabilizerSimulator::run(&input, 123).unwrap();
         assert_eq!(result.classical_bits, vec![false, true]);
         assert_eq!(result.measurements.len(), 2);
+    }
+
+    #[test]
+    fn stabilizer_executes_selected_classical_branch() {
+        use quosep_qci::ClassicalExpression;
+
+        let mut input = circuit(2);
+        input.num_clbits = 2;
+        input.required_features.extend([
+            "dynamic.measurement".into(),
+            "dynamic.classical_if".into(),
+        ]);
+        push_gate(&mut input, Gate::X, vec![0]);
+        input.operations.push(Operation::Measure {
+            qubit: 0,
+            target: 0,
+            op_id: None,
+        });
+        input.operations.push(Operation::IfElse {
+            condition: ClassicalExpression::bit(0),
+            then_operations: vec![Operation::Gate(GateOperation::new(Gate::X, vec![1]))],
+            else_operations: vec![],
+            op_id: None,
+        });
+        input.operations.push(Operation::Measure {
+            qubit: 1,
+            target: 1,
+            op_id: None,
+        });
+
+        let result = StabilizerSimulator::run(&input, 11).unwrap();
+        assert_eq!(result.classical_bits, vec![true, true]);
+        assert_eq!(
+            result.measurements.iter().map(|item| item.operation_index).collect::<Vec<_>>(),
+            vec![1, 4]
+        );
+    }
+
+    #[test]
+    fn stabilizer_else_branch_and_shot_counts_use_current_classical_bits() {
+        use quosep_qci::ClassicalExpression;
+
+        let mut input = circuit(2);
+        input.num_clbits = 2;
+        input.required_features.extend([
+            "dynamic.measurement".into(),
+            "dynamic.classical_if".into(),
+        ]);
+        input.operations.push(Operation::Measure {
+            qubit: 0,
+            target: 0,
+            op_id: None,
+        });
+        input.operations.push(Operation::IfElse {
+            condition: ClassicalExpression::bit(0),
+            then_operations: vec![Operation::Gate(GateOperation::new(Gate::X, vec![1]))],
+            else_operations: vec![Operation::Gate(GateOperation::new(Gate::X, vec![1]))],
+            op_id: None,
+        });
+        input.operations.push(Operation::Measure {
+            qubit: 1,
+            target: 1,
+            op_id: None,
+        });
+        let counts = StabilizerSimulator::run_shots_counts(&input, 8, 99).unwrap();
+        assert_eq!(counts.counts.get(&vec![false, true]), Some(&8));
     }
 
     #[test]
