@@ -753,7 +753,7 @@ mod tests {
         let mut circuit = Circuit::new(1);
         circuit
             .required_features
-            .push("dynamic.classical_if".into());
+            .push("dynamic.future_feature".into());
         assert!(matches!(
             run_trajectory(&circuit, 1),
             Err(ExecutionError::UnsupportedRequiredFeature(_))
