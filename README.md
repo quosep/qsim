@@ -2,6 +2,10 @@
 
 CPU quantum simulation backends for Quosep.
 
+## Dynamic classical control
+
+The reference trajectory runner and CPU stabilizer backend support QCI 0.4.0 `dynamic.classical_if`. They evaluate boolean conditions against the current classical register and execute only the selected operation block. Supported conditions include bit reads, little-endian bit-slice equality, boolean literals, NOT, AND, OR, and XOR. Both branches are checked during backend preflight, even though only one branch executes in a given shot. Measurement diagnostics use stable static preorder operation indices that include unselected branches.
+
 ## Reference execution
 
 QSim owns the reference execution APIs that were previously part of QCI:
