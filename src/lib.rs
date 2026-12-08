@@ -446,7 +446,6 @@ fn operation_span(circuit: &Circuit, operations: &[Operation]) -> usize {
         .sum()
 }
 
-
 static STABILIZER_CAPABILITIES: LazyLock<BackendCapabilities> =
     LazyLock::new(|| BackendCapabilities {
         supported_gates: vec![
@@ -830,7 +829,12 @@ impl StabilizerSimulator {
                     }
                     operation_index += 1;
                 }
-                Operation::IfElse { condition, then_block, else_block, .. } => {
+                Operation::IfElse {
+                    condition,
+                    then_block,
+                    else_block,
+                    ..
+                } => {
                     let then_operations = &circuit.blocks[*then_block as usize].operations;
                     let else_operations = else_block
                         .map(|block| circuit.blocks[block as usize].operations.as_slice())
@@ -1755,18 +1759,16 @@ mod tests {
 
         let mut input = circuit(2);
         input.num_clbits = 2;
-        input.required_features.extend([
-            "dynamic.measurement".into(),
-            "dynamic.classical_if".into(),
-        ]);
+        input
+            .required_features
+            .extend(["dynamic.measurement".into(), "dynamic.classical_if".into()]);
         input.operations.push(Operation::Measure {
             qubit: 0,
             target: 0,
             op_id: None,
         });
-        let then_block = input.add_block(vec![
-            Operation::Gate(GateOperation::new(Gate::X, vec![1])),
-        ]);
+        let then_block =
+            input.add_block(vec![Operation::Gate(GateOperation::new(Gate::X, vec![1]))]);
         let else_block =
             input.add_block(vec![Operation::Gate(GateOperation::new(Gate::X, vec![1]))]);
         input.operations.push(Operation::IfElse {
