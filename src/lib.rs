@@ -1,4 +1,6 @@
-use quosep_qci::{Circuit, Gate, GateOperation, Operation, ValidationError};
+use quosep_qci::{
+    ClassicalExpressionError, Circuit, Gate, GateOperation, Operation, ValidationError,
+};
 
 /// QSim component SemVer.
 pub const QSIM_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -60,6 +62,8 @@ pub enum SimulationError {
     BackendExecutionFailed { backend: String, message: String },
     #[error("reference execution failed: {0}")]
     ReferenceExecution(#[from] ExecutionError),
+    #[error("invalid classical expression during simulation: {0}")]
+    ClassicalExpression(#[from] ClassicalExpressionError),
 }
 
 /// Declares the execution features supported by a QSim backend.
@@ -94,31 +98,40 @@ impl BackendCapabilities {
             }
         }
 
-        for (operation_index, operation) in circuit.operations.iter().enumerate() {
+        let mut operation_index = 0;
+        self.validate_operations(&circuit.operations, &mut operation_index)
+    }
+
+    fn validate_operations(
+        &self,
+        operations: &[Operation],
+        operation_index: &mut usize,
+    ) -> Result<(), SimulationError> {
+        for operation in operations {
+            let index = *operation_index;
+            *operation_index += 1;
             match operation {
                 Operation::Gate(gate) => {
                     if !self.supported_gates.contains(&gate.gate) {
                         return Err(SimulationError::BackendUnsupportedGate {
-                            operation: operation_index,
+                            operation: index,
                             gate: gate.gate,
                         });
                     }
-
                     let arity = gate.gate.arity();
                     if arity > self.max_gate_arity {
                         return Err(SimulationError::BackendGateArityExceeded {
-                            operation: operation_index,
+                            operation: index,
                             maximum: self.max_gate_arity,
                             actual: arity,
                         });
                     }
-
                     if !gate.controls.is_empty() && !self.supports_controls {
-                        return Err(SimulationError::BackendControlsUnsupported(operation_index));
+                        return Err(SimulationError::BackendControlsUnsupported(index));
                     }
                     if gate.controls.len() > self.max_control_count {
                         return Err(SimulationError::BackendControlCountExceeded {
-                            operation: operation_index,
+                            operation: index,
                             maximum: self.max_control_count,
                             actual: gate.controls.len(),
                         });
@@ -127,30 +140,33 @@ impl BackendCapabilities {
                         && !self.supported_controlled_gates.contains(&gate.gate)
                     {
                         return Err(SimulationError::UnsupportedControlledGate {
-                            operation: operation_index,
+                            operation: index,
                             gate: gate.gate,
                         });
                     }
                     if gate.controls.iter().any(|control| !control.value)
                         && !self.supports_negative_controls
                     {
-                        return Err(SimulationError::BackendNegativeControlsUnsupported(
-                            operation_index,
-                        ));
+                        return Err(SimulationError::BackendNegativeControlsUnsupported(index));
                     }
                 }
                 Operation::Measure { .. } if !self.supports_measurement => {
-                    return Err(SimulationError::BackendMeasurementUnsupported(
-                        operation_index,
-                    ));
+                    return Err(SimulationError::BackendMeasurementUnsupported(index));
                 }
                 Operation::Reset { .. } if !self.supports_reset => {
-                    return Err(SimulationError::BackendResetUnsupported(operation_index));
+                    return Err(SimulationError::BackendResetUnsupported(index));
+                }
+                Operation::IfElse {
+                    then_operations,
+                    else_operations,
+                    ..
+                } => {
+                    self.validate_operations(then_operations, operation_index)?;
+                    self.validate_operations(else_operations, operation_index)?;
                 }
                 _ => {}
             }
         }
-
         Ok(())
     }
 }
@@ -418,7 +434,11 @@ static STABILIZER_CAPABILITIES: LazyLock<BackendCapabilities> =
         supports_negative_controls: true,
         supports_measurement: true,
         supports_reset: true,
-        supported_features: vec!["dynamic.measurement".to_owned(), "dynamic.reset".to_owned()],
+        supported_features: vec![
+            "dynamic.measurement".to_owned(),
+            "dynamic.reset".to_owned(),
+            "dynamic.classical_if".to_owned(),
+        ],
     });
 
 fn stabilizer_capabilities() -> &'static BackendCapabilities {
