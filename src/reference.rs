@@ -682,19 +682,21 @@ mod tests {
             target: 0,
             op_id: None,
         });
-        circuit.operations.push(Operation::Measure {
-            qubit: 1,
-            target: 1,
-            op_id: None,
-        });
         let inner_then =
             circuit.add_block(vec![Operation::Gate(GateOperation::new(Gate::X, vec![2]))]);
-        let outer_then = circuit.add_block(vec![Operation::IfElse {
-            condition: ClassicalExpression::bit(1),
-            then_block: inner_then,
-            else_block: None,
-            op_id: None,
-        }]);
+        let outer_then = circuit.add_block(vec![
+            Operation::Measure {
+                qubit: 1,
+                target: 1,
+                op_id: None,
+            },
+            Operation::IfElse {
+                condition: ClassicalExpression::bit(1),
+                then_block: inner_then,
+                else_block: None,
+                op_id: None,
+            },
+        ]);
         circuit.operations.push(Operation::IfElse {
             condition: ClassicalExpression::bit(0),
             then_block: outer_then,
@@ -715,7 +717,7 @@ mod tests {
                 .iter()
                 .map(|item| item.operation_index)
                 .collect::<Vec<_>>(),
-            vec![2, 3, 7]
+            vec![2, 4, 7]
         );
     }
 
