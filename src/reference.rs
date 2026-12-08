@@ -1,7 +1,7 @@
 use crate::MeasurementResult;
 use num_complex::Complex64;
 use quosep_qci::{
-    ClassicalExpressionError, Circuit, Control, Gate, GateOperation, Operation, ParameterValue,
+    Circuit, ClassicalExpressionError, Control, Gate, GateOperation, Operation, ParameterValue,
     ValidationError,
 };
 use thiserror::Error;
@@ -68,7 +68,11 @@ pub fn run_trajectory(circuit: &Circuit, seed: u64) -> Result<TrajectoryResult, 
     circuit.validate().map_err(ExecutionError::InvalidCircuit)?;
     validate_required_features(
         circuit,
-        &["dynamic.measurement", "dynamic.reset", "dynamic.classical_if"],
+        &[
+            "dynamic.measurement",
+            "dynamic.reset",
+            "dynamic.classical_if",
+        ],
     )?;
     if circuit.num_qubits >= usize::BITS {
         return Err(ExecutionError::TooManyQubits(circuit.num_qubits));
@@ -111,7 +115,11 @@ fn operation_span(circuit: &Circuit, operations: &[Operation]) -> usize {
     operations
         .iter()
         .map(|operation| match operation {
-            Operation::IfElse { then_block, else_block, .. } => {
+            Operation::IfElse {
+                then_block,
+                else_block,
+                ..
+            } => {
                 let then_operations = &circuit.blocks[*then_block as usize].operations;
                 let else_operations = else_block
                     .map(|block| circuit.blocks[block as usize].operations.as_slice())
@@ -158,7 +166,12 @@ fn execute_trajectory_operations(
                 }
                 operation_index += 1;
             }
-            Operation::IfElse { condition, then_block, else_block, .. } => {
+            Operation::IfElse {
+                condition,
+                then_block,
+                else_block,
+                ..
+            } => {
                 let then_operations = &circuit.blocks[*then_block as usize].operations;
                 let else_operations = else_block
                     .map(|block| circuit.blocks[block as usize].operations.as_slice())
@@ -167,11 +180,23 @@ fn execute_trajectory_operations(
                 let else_index = then_index + operation_span(circuit, then_operations);
                 if condition.evaluate(classical_bits)? {
                     execute_trajectory_operations(
-                        circuit, then_operations, then_index, state, classical_bits, rng, measurements,
+                        circuit,
+                        then_operations,
+                        then_index,
+                        state,
+                        classical_bits,
+                        rng,
+                        measurements,
                     )?;
                 } else {
                     execute_trajectory_operations(
-                        circuit, else_operations, else_index, state, classical_bits, rng, measurements,
+                        circuit,
+                        else_operations,
+                        else_index,
+                        state,
+                        classical_bits,
+                        rng,
+                        measurements,
                     )?;
                 }
                 operation_index = else_index + operation_span(circuit, else_operations);
@@ -225,12 +250,12 @@ pub fn run_statevector(circuit: &Circuit) -> Result<Vec<Complex64>, ExecutionErr
     if circuit.num_qubits >= usize::BITS {
         return Err(ExecutionError::TooManyQubits(circuit.num_qubits));
     }
-    if let Some((index, _)) = circuit
-        .operations
-        .iter()
-        .enumerate()
-        .find(|(_, op)| matches!(op, Operation::Measure { .. } | Operation::Reset { .. } | Operation::IfElse { .. }))
-    {
+    if let Some((index, _)) = circuit.operations.iter().enumerate().find(|(_, op)| {
+        matches!(
+            op,
+            Operation::Measure { .. } | Operation::Reset { .. } | Operation::IfElse { .. }
+        )
+    }) {
         return Err(ExecutionError::UnsupportedOperation(index));
     }
     let size = 1usize
@@ -556,22 +581,21 @@ mod tests {
 
         let mut circuit = Circuit::new(2);
         circuit.num_clbits = 2;
-        circuit.required_features.extend([
-            "dynamic.measurement".into(),
-            "dynamic.classical_if".into(),
-        ]);
-        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        circuit
+            .required_features
+            .extend(["dynamic.measurement".into(), "dynamic.classical_if".into()]);
+        circuit
+            .operations
+            .push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
         circuit.operations.push(Operation::Measure {
             qubit: 0,
             target: 0,
             op_id: None,
         });
-        let then_block = circuit.add_block(vec![
-            Operation::Gate(GateOperation::new(Gate::X, vec![1])),
-        ]);
-        let else_block = circuit.add_block(vec![
-            Operation::Gate(GateOperation::new(Gate::H, vec![1])),
-        ]);
+        let then_block =
+            circuit.add_block(vec![Operation::Gate(GateOperation::new(Gate::X, vec![1]))]);
+        let else_block =
+            circuit.add_block(vec![Operation::Gate(GateOperation::new(Gate::H, vec![1]))]);
         circuit.operations.push(Operation::IfElse {
             condition: ClassicalExpression::bit(0),
             then_block,
@@ -587,7 +611,11 @@ mod tests {
         let result = run_trajectory(&circuit, 42).unwrap();
         assert_eq!(result.classical_bits, vec![true, true]);
         assert_eq!(
-            result.measurements.iter().map(|item| item.operation_index).collect::<Vec<_>>(),
+            result
+                .measurements
+                .iter()
+                .map(|item| item.operation_index)
+                .collect::<Vec<_>>(),
             vec![1, 5]
         );
     }
@@ -610,9 +638,8 @@ mod tests {
         let then_block = circuit.add_block(vec![
             Operation::Gate(GateOperation::new(Gate::X, vec![1])),
         ]);
-        let else_block = circuit.add_block(vec![
-            Operation::Gate(GateOperation::new(Gate::Z, vec![1])),
-        ]);
+        let else_block =
+            circuit.add_block(vec![Operation::Gate(GateOperation::new(Gate::Z, vec![1]))]);
         circuit.operations.push(Operation::IfElse {
             condition: ClassicalExpression::bit(0),
             then_block,
