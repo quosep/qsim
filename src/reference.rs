@@ -626,18 +626,16 @@ mod tests {
 
         let mut circuit = Circuit::new(2);
         circuit.num_clbits = 2;
-        circuit.required_features.extend([
-            "dynamic.measurement".into(),
-            "dynamic.classical_if".into(),
-        ]);
+        circuit
+            .required_features
+            .extend(["dynamic.measurement".into(), "dynamic.classical_if".into()]);
         circuit.operations.push(Operation::Measure {
             qubit: 0,
             target: 0,
             op_id: None,
         });
-        let then_block = circuit.add_block(vec![
-            Operation::Gate(GateOperation::new(Gate::X, vec![1])),
-        ]);
+        let then_block =
+            circuit.add_block(vec![Operation::Gate(GateOperation::new(Gate::X, vec![1]))]);
         let else_block =
             circuit.add_block(vec![Operation::Gate(GateOperation::new(Gate::Z, vec![1]))]);
         circuit.operations.push(Operation::IfElse {
@@ -655,7 +653,11 @@ mod tests {
         let result = run_trajectory(&circuit, 42).unwrap();
         assert_eq!(result.classical_bits, vec![false, false]);
         assert_eq!(
-            result.measurements.iter().map(|item| item.operation_index).collect::<Vec<_>>(),
+            result
+                .measurements
+                .iter()
+                .map(|item| item.operation_index)
+                .collect::<Vec<_>>(),
             vec![0, 4]
         );
     }
