@@ -92,6 +92,7 @@ pub fn run_trajectory(circuit: &Circuit, seed: u64) -> Result<TrajectoryResult, 
     let mut rng = SplitMix64::new(seed);
     let mut measurements = Vec::new();
     execute_trajectory_operations(
+        circuit,
         &circuit.operations,
         0,
         &mut state,
@@ -106,21 +107,25 @@ pub fn run_trajectory(circuit: &Circuit, seed: u64) -> Result<TrajectoryResult, 
     })
 }
 
-fn operation_span(operations: &[Operation]) -> usize {
+fn operation_span(circuit: &Circuit, operations: &[Operation]) -> usize {
     operations
         .iter()
         .map(|operation| match operation {
-            Operation::IfElse {
-                then_operations,
-                else_operations,
-                ..
-            } => 1 + operation_span(then_operations) + operation_span(else_operations),
+            Operation::IfElse { then_block, else_block, .. } => {
+                let then_operations = &circuit.blocks[*then_block as usize].operations;
+                let else_operations = else_block
+                    .map(|block| circuit.blocks[block as usize].operations.as_slice())
+                    .unwrap_or(&[]);
+                1 + operation_span(circuit, then_operations)
+                    + operation_span(circuit, else_operations)
+            }
             _ => 1,
         })
         .sum()
 }
 
 fn execute_trajectory_operations(
+    circuit: &Circuit,
     operations: &[Operation],
     base_index: usize,
     state: &mut [Complex64],
@@ -153,34 +158,23 @@ fn execute_trajectory_operations(
                 }
                 operation_index += 1;
             }
-            Operation::IfElse {
-                condition,
-                then_operations,
-                else_operations,
-                ..
-            } => {
+            Operation::IfElse { condition, then_block, else_block, .. } => {
+                let then_operations = &circuit.blocks[*then_block as usize].operations;
+                let else_operations = else_block
+                    .map(|block| circuit.blocks[block as usize].operations.as_slice())
+                    .unwrap_or(&[]);
                 let then_index = operation_index + 1;
-                let else_index = then_index + operation_span(then_operations);
+                let else_index = then_index + operation_span(circuit, then_operations);
                 if condition.evaluate(classical_bits)? {
                     execute_trajectory_operations(
-                        then_operations,
-                        then_index,
-                        state,
-                        classical_bits,
-                        rng,
-                        measurements,
+                        circuit, then_operations, then_index, state, classical_bits, rng, measurements,
                     )?;
                 } else {
                     execute_trajectory_operations(
-                        else_operations,
-                        else_index,
-                        state,
-                        classical_bits,
-                        rng,
-                        measurements,
+                        circuit, else_operations, else_index, state, classical_bits, rng, measurements,
                     )?;
                 }
-                operation_index = else_index + operation_span(else_operations);
+                operation_index = else_index + operation_span(circuit, else_operations);
             }
         }
     }
@@ -572,10 +566,16 @@ mod tests {
             target: 0,
             op_id: None,
         });
+        let then_block = circuit.add_block(vec![
+            Operation::Gate(GateOperation::new(Gate::X, vec![1])),
+        ]);
+        let else_block = circuit.add_block(vec![
+            Operation::Gate(GateOperation::new(Gate::H, vec![1])),
+        ]);
         circuit.operations.push(Operation::IfElse {
             condition: ClassicalExpression::bit(0),
-            then_operations: vec![Operation::Gate(GateOperation::new(Gate::X, vec![1]))],
-            else_operations: vec![Operation::Gate(GateOperation::new(Gate::H, vec![1]))],
+            then_block,
+            else_block: Some(else_block),
             op_id: None,
         });
         circuit.operations.push(Operation::Measure {
@@ -607,10 +607,16 @@ mod tests {
             target: 0,
             op_id: None,
         });
+        let then_block = circuit.add_block(vec![
+            Operation::Gate(GateOperation::new(Gate::X, vec![1])),
+        ]);
+        let else_block = circuit.add_block(vec![
+            Operation::Gate(GateOperation::new(Gate::Z, vec![1])),
+        ]);
         circuit.operations.push(Operation::IfElse {
             condition: ClassicalExpression::bit(0),
-            then_operations: vec![Operation::Gate(GateOperation::new(Gate::X, vec![1]))],
-            else_operations: vec![Operation::Gate(GateOperation::new(Gate::Z, vec![1]))],
+            then_block,
+            else_block: Some(else_block),
             op_id: None,
         });
         circuit.operations.push(Operation::Measure {
