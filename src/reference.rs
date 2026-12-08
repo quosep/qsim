@@ -1,7 +1,8 @@
 use crate::MeasurementResult;
 use num_complex::Complex64;
 use quosep_qci::{
-    Circuit, Control, Gate, GateOperation, Operation, ParameterValue, ValidationError,
+    ClassicalExpressionError, Circuit, Control, Gate, GateOperation, Operation, ParameterValue,
+    ValidationError,
 };
 use thiserror::Error;
 
@@ -13,8 +14,10 @@ pub enum ExecutionError {
     AllocationFailed(String),
     #[error("invalid circuit: {0}")]
     InvalidCircuit(#[from] ValidationError),
-    #[error("operation {0}: measurement/reset is not supported by the state-vector runner")]
+    #[error("operation {0}: non-unitary or dynamic-control operation is not supported by the state-vector runner")]
     UnsupportedOperation(usize),
+    #[error("invalid classical expression during trajectory execution: {0}")]
+    ClassicalExpression(#[from] ClassicalExpressionError),
     #[error("unsupported required QCI feature: {0}")]
     UnsupportedRequiredFeature(String),
     #[error("symbolic gate parameter reached execution without binding")]
@@ -63,7 +66,10 @@ fn validate_required_features(circuit: &Circuit, supported: &[&str]) -> Result<(
 /// reference runner's SplitMix64 stream; the circuit itself stores no RNG state.
 pub fn run_trajectory(circuit: &Circuit, seed: u64) -> Result<TrajectoryResult, ExecutionError> {
     circuit.validate().map_err(ExecutionError::InvalidCircuit)?;
-    validate_required_features(circuit, &["dynamic.measurement", "dynamic.reset"])?;
+    validate_required_features(
+        circuit,
+        &["dynamic.measurement", "dynamic.reset", "dynamic.classical_if"],
+    )?;
     if circuit.num_qubits >= usize::BITS {
         return Err(ExecutionError::TooManyQubits(circuit.num_qubits));
     }
@@ -85,12 +91,53 @@ pub fn run_trajectory(circuit: &Circuit, seed: u64) -> Result<TrajectoryResult, 
 
     let mut rng = SplitMix64::new(seed);
     let mut measurements = Vec::new();
-    for (operation_index, operation) in circuit.operations.iter().enumerate() {
+    execute_trajectory_operations(
+        &circuit.operations,
+        0,
+        &mut state,
+        &mut classical_bits,
+        &mut rng,
+        &mut measurements,
+    )?;
+    Ok(TrajectoryResult {
+        state,
+        classical_bits,
+        measurements,
+    })
+}
+
+fn operation_span(operations: &[Operation]) -> usize {
+    operations
+        .iter()
+        .map(|operation| match operation {
+            Operation::IfElse {
+                then_operations,
+                else_operations,
+                ..
+            } => 1 + operation_span(then_operations) + operation_span(else_operations),
+            _ => 1,
+        })
+        .sum()
+}
+
+fn execute_trajectory_operations(
+    operations: &[Operation],
+    base_index: usize,
+    state: &mut [Complex64],
+    classical_bits: &mut [bool],
+    rng: &mut SplitMix64,
+    measurements: &mut Vec<MeasurementResult>,
+) -> Result<(), ExecutionError> {
+    let mut operation_index = base_index;
+    for operation in operations {
         match operation {
-            Operation::Gate(gate) => apply_gate(&mut state, gate)?,
-            Operation::Barrier { .. } => {}
+            Operation::Gate(gate) => {
+                apply_gate(state, gate)?;
+                operation_index += 1;
+            }
+            Operation::Barrier { .. } => operation_index += 1,
             Operation::Measure { qubit, target, .. } => {
-                let value = sample_and_collapse(&mut state, *qubit, &mut rng)?;
+                let value = sample_and_collapse(state, *qubit, rng)?;
                 classical_bits[*target as usize] = value;
                 measurements.push(MeasurementResult {
                     operation_index,
@@ -98,19 +145,46 @@ pub fn run_trajectory(circuit: &Circuit, seed: u64) -> Result<TrajectoryResult, 
                     target: *target,
                     value,
                 });
+                operation_index += 1;
             }
             Operation::Reset { qubit, .. } => {
-                if sample_and_collapse(&mut state, *qubit, &mut rng)? {
-                    apply_gate(&mut state, &GateOperation::new(Gate::X, vec![*qubit]))?;
+                if sample_and_collapse(state, *qubit, rng)? {
+                    apply_gate(state, &GateOperation::new(Gate::X, vec![*qubit]))?;
                 }
+                operation_index += 1;
+            }
+            Operation::IfElse {
+                condition,
+                then_operations,
+                else_operations,
+                ..
+            } => {
+                let then_index = operation_index + 1;
+                let else_index = then_index + operation_span(then_operations);
+                if condition.evaluate(classical_bits)? {
+                    execute_trajectory_operations(
+                        then_operations,
+                        then_index,
+                        state,
+                        classical_bits,
+                        rng,
+                        measurements,
+                    )?;
+                } else {
+                    execute_trajectory_operations(
+                        else_operations,
+                        else_index,
+                        state,
+                        classical_bits,
+                        rng,
+                        measurements,
+                    )?;
+                }
+                operation_index = else_index + operation_span(else_operations);
             }
         }
     }
-    Ok(TrajectoryResult {
-        state,
-        classical_bits,
-        measurements,
-    })
+    Ok(())
 }
 
 fn sample_and_collapse(
@@ -161,7 +235,7 @@ pub fn run_statevector(circuit: &Circuit) -> Result<Vec<Complex64>, ExecutionErr
         .operations
         .iter()
         .enumerate()
-        .find(|(_, op)| matches!(op, Operation::Measure { .. } | Operation::Reset { .. }))
+        .find(|(_, op)| matches!(op, Operation::Measure { .. } | Operation::Reset { .. } | Operation::IfElse { .. }))
     {
         return Err(ExecutionError::UnsupportedOperation(index));
     }
@@ -178,7 +252,7 @@ pub fn run_statevector(circuit: &Circuit) -> Result<Vec<Complex64>, ExecutionErr
         match op {
             Operation::Gate(g) => apply_gate(&mut state, g)?,
             Operation::Barrier { .. } => {}
-            Operation::Measure { .. } | Operation::Reset { .. } => {
+            Operation::Measure { .. } | Operation::Reset { .. } | Operation::IfElse { .. } => {
                 return Err(ExecutionError::UnsupportedOperation(index))
             }
         }
@@ -480,6 +554,77 @@ mod tests {
             .map(|(index, _)| index)
             .collect();
         assert_eq!(occupied, vec![usize::from(first.measurements[0].value)]);
+    }
+
+    #[test]
+    fn trajectory_executes_only_the_selected_classical_branch() {
+        use quosep_qci::ClassicalExpression;
+
+        let mut circuit = Circuit::new(2);
+        circuit.num_clbits = 2;
+        circuit.required_features.extend([
+            "dynamic.measurement".into(),
+            "dynamic.classical_if".into(),
+        ]);
+        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        circuit.operations.push(Operation::Measure {
+            qubit: 0,
+            target: 0,
+            op_id: None,
+        });
+        circuit.operations.push(Operation::IfElse {
+            condition: ClassicalExpression::bit(0),
+            then_operations: vec![Operation::Gate(GateOperation::new(Gate::X, vec![1]))],
+            else_operations: vec![Operation::Gate(GateOperation::new(Gate::H, vec![1]))],
+            op_id: None,
+        });
+        circuit.operations.push(Operation::Measure {
+            qubit: 1,
+            target: 1,
+            op_id: None,
+        });
+
+        let result = run_trajectory(&circuit, 42).unwrap();
+        assert_eq!(result.classical_bits, vec![true, true]);
+        assert_eq!(
+            result.measurements.iter().map(|item| item.operation_index).collect::<Vec<_>>(),
+            vec![1, 3]
+        );
+    }
+
+    #[test]
+    fn trajectory_executes_else_branch_and_preserves_static_operation_indices() {
+        use quosep_qci::ClassicalExpression;
+
+        let mut circuit = Circuit::new(2);
+        circuit.num_clbits = 2;
+        circuit.required_features.extend([
+            "dynamic.measurement".into(),
+            "dynamic.classical_if".into(),
+        ]);
+        circuit.operations.push(Operation::Measure {
+            qubit: 0,
+            target: 0,
+            op_id: None,
+        });
+        circuit.operations.push(Operation::IfElse {
+            condition: ClassicalExpression::bit(0),
+            then_operations: vec![Operation::Gate(GateOperation::new(Gate::X, vec![1]))],
+            else_operations: vec![Operation::Gate(GateOperation::new(Gate::Z, vec![1]))],
+            op_id: None,
+        });
+        circuit.operations.push(Operation::Measure {
+            qubit: 1,
+            target: 1,
+            op_id: None,
+        });
+
+        let result = run_trajectory(&circuit, 42).unwrap();
+        assert_eq!(result.classical_bits, vec![false, false]);
+        assert_eq!(
+            result.measurements.iter().map(|item| item.operation_index).collect::<Vec<_>>(),
+            vec![0, 3]
+        );
     }
 
     #[test]
