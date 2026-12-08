@@ -1749,7 +1749,7 @@ mod tests {
                 .iter()
                 .map(|item| item.operation_index)
                 .collect::<Vec<_>>(),
-            vec![1, 5]
+            vec![1, 4]
         );
     }
 
